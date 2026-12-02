@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import Overview from '@/views/Overview.vue'
 import CrossLinks from '@/views/CrossLinks.vue'
+import WeeklyView from '@/views/WeeklyView.vue'
 import WorkbenchView from '@/views/WorkbenchView.vue'
 
 const router = createRouter({
@@ -9,6 +10,7 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'overview', component: Overview },
     { path: '/cross-links', name: 'crossLinks', component: CrossLinks },
+    { path: '/weekly', name: 'weekly', component: WeeklyView },
     { path: '/:moduleKey', name: 'module', component: WorkbenchView, props: true },
   ],
 })

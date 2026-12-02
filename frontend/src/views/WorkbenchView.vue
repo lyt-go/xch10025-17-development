@@ -16,6 +16,14 @@
         <button class="btn" data-testid="export" type="button" @click="exportRows" :disabled="rows.length === 0">
           导出{{ meta.name }}清单
         </button>
+        <button v-if="meta.key === 'population_census'" class="btn" data-testid="register-weekly-batch"
+                type="button" @click="batchModalOpen = true">
+          登记周度区域批次
+        </button>
+        <button v-if="meta.key === 'data_analysis'" class="btn primary" data-testid="open-weekly-recompute"
+                type="button" @click="goWeekly">
+          周度复算包总览
+        </button>
       </div>
     </header>
 
@@ -94,6 +102,16 @@
             >
               {{ action }}
             </button>
+            <button v-if="meta.key === 'data_analysis'" class="link weekly-entry-link"
+                    :data-testid="`analysis-detail-${row.id}`" type="button"
+                    @click="openAnalysisDetail(Number(row.id))">
+              详情/复算见证
+            </button>
+            <button v-if="meta.key === 'population_census'" class="link weekly-entry-link"
+                    :data-testid="`census-corrections-${row.id}`" type="button"
+                    @click="correctionCensusId = Number(row.id)">
+              更正与版本
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -144,6 +162,23 @@
       <button class="btn" @click="expandedRow = null">关闭</button>
     </div>
 
+    <!-- 数据分析：原分析详情 + 周度复算包/区域比较 -->
+    <AnalysisDetailDrawer
+      :analysis-id="detailAnalysisId"
+      :focus-package-id="focusPackageId"
+      @close="detailAnalysisId = null"
+    />
+
+    <!-- 种群普查：原确认单的更正登记与版本追溯 -->
+    <CensusCorrectionDrawer
+      :census-id="correctionCensusId"
+      @close="correctionCensusId = null"
+      @updated="reload"
+    />
+
+    <!-- 种群普查：周度区域批次登记 -->
+    <WeeklyBatchModal :open="batchModalOpen" @close="batchModalOpen = false" @created="reload" />
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -152,16 +187,56 @@
 </template>
 
 <script setup lang="ts">
+import { ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
 import { availableRoles, useWorkbench } from '@/composables/useWorkbench'
+import AnalysisDetailDrawer from '@/components/AnalysisDetailDrawer.vue'
+import CensusCorrectionDrawer from '@/components/CensusCorrectionDrawer.vue'
+import WeeklyBatchModal from '@/components/WeeklyBatchModal.vue'
 
 const props = defineProps<{ moduleKey: string }>()
+const route = useRoute()
+const router = useRouter()
 const {
   meta, rows, total, errorMessage, filters, filterFields, showCreate, creating,
   createValues, createWarnings, expandedRow, currentRole, canCreate, crossRefs,
   stats, statusSummary, getRowRefs, toggleRowRefs, getAvailableActions,
   isWarnAction, isActionDisabled, onFieldChange, resetFilters, exportRows,
-  openCreate, submitCreate, runAction,
+  openCreate, submitCreate, runAction, reload,
 } = useWorkbench(() => props.moduleKey)
+
+// 周度复算工作流入口状态
+const detailAnalysisId = ref<number | null>(null)
+const focusPackageId = ref<number | null>(null)
+const correctionCensusId = ref<number | null>(null)
+const batchModalOpen = ref(false)
+
+function openAnalysisDetail(id: number) {
+  detailAnalysisId.value = id
+  const pkg = route.query.package
+  focusPackageId.value = pkg ? Number(pkg) : null
+}
+
+function goWeekly() {
+  void router.push('/weekly')
+}
+
+// 从周度复算结果「返回原分析详情页」时，URL 带 ?focus=<分析id>[&package=<包id>]，
+// 列表数据就绪后自动打开原分析详情抽屉并定位到对应复算包。
+function applyRouteFocus() {
+  if (props.moduleKey !== 'data_analysis') return
+  const focus = route.query.focus
+  if (!focus) return
+  const id = Number(focus)
+  if (!Number.isFinite(id) || detailAnalysisId.value === id) return
+  if (rows.value.some((row) => Number(row.id) === id)) {
+    openAnalysisDetail(id)
+  }
+}
+
+watch(() => route.query.focus, applyRouteFocus)
+watch(rows, applyRouteFocus)
 </script>
 
 <style scoped>
@@ -246,6 +321,7 @@ const {
 .ref-status { color: #94a3b8; }
 .action-warn { color: #b42318 !important; }
 .action-disabled { opacity: 0.4; cursor: not-allowed; }
+.weekly-entry-link { color: #175849; font-weight: 600; white-space: nowrap; }
 .field-warn { color: #b45309; font-weight: normal; }
 .legend-item { margin-right: 12px; color: #94a3b8; font-size: 12px; }
 .legend-active { color: #1f2937; font-weight: 500; }

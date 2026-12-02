@@ -30,6 +30,18 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
+    def ensure_collection(self, name: str) -> None:
+        """确保一个非 SEED_ROWS 的工作流集合在 modules 表中有对应行。
+
+        新业务集合（普查更正单、周度复算包、区域比较）与 18 个登记模块
+        共用同一张 modules 表，但不进入模块看板的 canonical 列表。
+        """
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO modules (name, records) VALUES (?, '[]')",
+                (name,),
+            )
+
     @contextmanager
     def edit(self, module):
         with closing(self.connect()) as db, db:
@@ -67,20 +79,19 @@ class Store:
         return next((row for row in self.rows(module) if row["id"] == entry_id), None)
 
     def overview(self):
-        with closing(self.connect()) as db:
-            modules = []
-            for key, encoded in db.execute(
-                "SELECT name, records FROM modules ORDER BY name"
-            ):
-                rows = json.loads(encoded)
-                modules.append(
-                    dict(
-                        name=key,
-                        created=len(rows),
-                        pending=sum(bool(r.get("pending")) for r in rows),
-                        abnormal=sum(bool(r.get("abnormal")) for r in rows),
-                    )
+        # 看板只统计 README 约定的 18 个业务模块；周度复算等工作流集合
+        # （census_correction / weekly_package / regional_comparison）不计入模块卡片。
+        modules = []
+        for name in self.module_names():
+            rows = self.rows(name)
+            modules.append(
+                dict(
+                    name=name,
+                    created=len(rows),
+                    pending=sum(bool(r.get("pending")) for r in rows),
+                    abnormal=sum(bool(r.get("abnormal")) for r in rows),
                 )
+            )
         cards = [{"label": "业务模块", "value": len(modules)}]
         for field, label in [
             ("created", "记录总数"),

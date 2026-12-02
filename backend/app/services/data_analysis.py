@@ -16,6 +16,64 @@ class DataAnalysisService(BaseModuleService):
     ACTION_RULES = {"开始分析": "分析中", "提交报告": "已报告", "申请复核": "待复核"}
     NEGATIVE_ACTIONS = []
 
+    # 区域比较从原分析实际点提交：这两个动作不走分析状态机，而是触发周度复算域。
+    COMPARISON_ACTIONS = {"提交区域比较", "暂缓三区比较"}
+
+    def run_action(self, entry_id: int, action: str, remark: str | None = None):
+        if action in self.COMPARISON_ACTIONS:
+            return self._run_comparison_action(entry_id, action, remark)
+        return super().run_action(entry_id, action, remark)
+
+    def _run_comparison_action(
+        self, entry_id: int, action: str, remark: str | None
+    ) -> tuple[dict[str, Any] | None, str]:
+        analysis = self.get_entry(entry_id)
+        if analysis is None:
+            return None, f"{self.ENTITY} {entry_id} 不存在"
+
+        # 延迟导入，避免服务注册表初始化顺序带来的循环依赖。
+        from app.services import service_for
+
+        package_svc = service_for("weekly_package")
+        comparison_svc = service_for("regional_comparison")
+        if package_svc is None or comparison_svc is None:
+            return analysis, "周度复算服务尚未注册"
+
+        package = package_svc.latest_for_analysis(entry_id)
+        if package is None:
+            return analysis, "该分析还没有周度分析复算包，请先归集普查批次并办理回交，再提交区域比较"
+
+        if action == "提交区域比较":
+            comparison, error = comparison_svc.submit({
+                "原分析id": entry_id,
+                "package_id": int(package["id"]),
+                "mode": "submit",
+                "提交人": str(analysis.get("分析人", "") or "研究员"),
+            })
+            if error:
+                return analysis, error
+            return analysis, (
+                f"已从原分析「{analysis.get('分析主题', '')}」提交区域比较 "
+                f"{comparison['比较编号']}：覆盖{comparison['覆盖区域']}，"
+                f"合计{comparison['合计数量']}只；{comparison['东区处置']}。"
+                f"原输入已快照保存，正式比较不可改写。"
+            )
+
+        # 暂缓三区比较：必须带东区待核原因（remark 优先，缺省由引擎按待核准更正生成）。
+        comparison, error = comparison_svc.submit({
+            "原分析id": entry_id,
+            "package_id": int(package["id"]),
+            "mode": "postpone",
+            "reason": (remark or "").strip() or None,
+            "提交人": str(analysis.get("分析人", "") or "研究员"),
+        })
+        if error:
+            return analysis, error
+        return analysis, (
+            f"已暂缓三区比较（{comparison['比较编号']}）：{comparison['暂缓原因']}"
+            f" 可从原回交包 #{package['id']} 续办。"
+        )
+
     def _run_action(self, entry_id: int, action: str):
         entry = self.get_entry(entry_id)
         if entry is None:

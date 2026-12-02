@@ -1,9 +1,13 @@
 """模块服务基类：共享查询、登记、动作和统计骨架；支持跨模块数据验证。"""
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from app.store import store
+
+# 通用动作接口的 remark（如暂缓原因）在事务内可被领域服务读取。
+_action_remark: ContextVar[str | None] = ContextVar("action_remark", default=None)
 
 
 class BaseModuleService:
@@ -98,9 +102,18 @@ class BaseModuleService:
                     errors.append(f"{field_name}「{value}」状态为「{current_status}」，需要状态为「{allowed}」")
         return errors
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(self, entry_id: int, action: str, remark: str | None = None) -> tuple[dict[str, Any] | None, str]:
+        token = _action_remark.set(remark)
+        try:
+            with store.edit(self.MODULE):
+                return self._run_action(entry_id, action)
+        finally:
+            _action_remark.reset(token)
+
+    @staticmethod
+    def action_remark() -> str | None:
+        """读取本次通用动作携带的备注（例如暂缓三区比较的待核原因）。"""
+        return _action_remark.get()
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)

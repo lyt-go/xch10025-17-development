@@ -3,9 +3,11 @@
 """
 from __future__ import annotations
 
+import datetime as _dt
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.census_correction import current_week, normalize_week, now_str, to_count
 from app.store import store
 
 
@@ -90,3 +92,46 @@ class PopulationCensusService(BaseModuleService):
         entry["abnormal"] = False
         rows.append(entry)
         return entry, []
+
+    def register_weekly_batch(
+        self, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """登记一个周度区域普查批次（如北区18只、东区补报8只）并直接形成「已确认」确认单。
+
+        周度区域批次是面向周度比较的汇总计数，区域名（北区/南区/东区）不对应
+        栖息地调查台账，因此不走 habitat_survey/species_register 的跨模块强校验；
+        记录仍完整落在种群普查模块，普查员可在原确认单上登记更正。
+        """
+        region = str(values.get("区域") or values.get("普查区域") or "").strip()
+        if not region:
+            return None, "缺少普查区域（如 北区/南区/东区）"
+        count = to_count(values.get("数量") if values.get("数量") is not None else values.get("目击数量"), -1)
+        if count < 0:
+            return None, "缺少有效的目击数量（只）"
+        week = normalize_week(values.get("统计周") or values.get("week")) or current_week()
+        with store.edit(self.MODULE):
+            rows = store.rows(self.MODULE)
+            entry_id = max((int(row.get("id", 0)) for row in rows), default=0) + 1
+            note = str(
+                values.get("备注") or values.get("备注说明")
+                or f"周度复算批次｜统计周{week}｜{region}区域数量汇总"
+            )
+            entry: dict[str, Any] = {
+                "id": entry_id,
+                "普查区域": region,
+                "目标物种": str(values.get("物种") or values.get("目标物种") or "区域种群周度普查"),
+                "调查方法": str(values.get("调查方法") or "周度同步调查计数"),
+                "目击数量": count,
+                "置信区间": str(values.get("置信区间") or "95%"),
+                "普查人": str(values.get("普查人") or "周度普查员"),
+                "普查日期": str(values.get("普查日期") or _dt.date.today().isoformat()),
+                "备注说明": note,
+                "统计周": week,
+                "周度批次": True,
+                "批次登记时间": now_str(),
+                "status": "已确认",
+                "pending": False,
+                "abnormal": False,
+            }
+            rows.append(entry)
+            return entry, None

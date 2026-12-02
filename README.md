@@ -75,3 +75,47 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 周度分析复算包与三区区域比较（本期新增）
+
+针对「同一统计周多区域普查批次回交、勘误待核、正式比较不可改写」的场景，在通用
+18 模块之外新增三条工作流集合与专用接口（领域逻辑仍在 `app/services/`）：
+
+| 集合 / 服务 | 说明 |
+| --- | --- |
+| `population_census`（扩展） | 周度区域批次可经 `POST /api/weekly/batches` 直接登记为「已确认」确认单（北区18/南区12/东区8 等）；原确认单数值永不被更正改写 |
+| `census_correction` | 普查更正单：在原确认单上登记「更正范围 + 更正读数 + 有效时间」，状态 `待核准→已核准/已驳回`；只有已核准且对统计周有效的更正才替代原读数 |
+| `weekly_package` | 周度分析复算包：挂在原 `data_analysis` 记录上，按普查单 id 归集批次（每批次只计一次），`办理回交` 时解析当期有效读数、生成复算结论与带输入指纹的「复算见证」 |
+| `regional_comparison` | 区域比较：从原分析实际点提交；`已发出` 记录冻结全部原输入快照（含当时采用版本与待核准更正），事后核准不改写旧比较；`已暂缓` 记录必须带东区待核原因与 `resume` 续办入口 |
+
+关键接口：
+
+```text
+POST /api/weekly/batches                          登记周度区域普查批次（直接已确认）
+POST /api/population_census/{id}/corrections       在原确认单上登记更正（更正范围/读数/有效时间）
+GET  /api/population_census/{id}/corrections      原确认 + 全部替代读数 + 核准时间 + 当期有效解析
+GET  /api/weekly/census-region/{region}/trace     同一区域全部原确认单的版本追溯
+POST /api/census_correction/{cid}/approve|reject  更正审核（盖真正核准时间）
+POST /api/data_analysis/{aid}/weekly-packages     为原分析创建复算包（census_ids 去重）
+GET  /api/data_analysis/{aid}/weekly-packages
+POST /api/weekly/packages/{pid}/handback          办理回交：复算 + 出具本期复算见证
+GET  /api/weekly/packages/{pid}/adopted-batches/export   导出「真正采用的普查批次」CSV
+POST /api/data_analysis/{aid}/regional-comparisons        提交(mode=submit)或暂缓(mode=postpone)
+GET  /api/data_analysis/{aid}/regional-comparisons         原分析下的比较历史
+GET  /api/weekly/comparisons/{cid}                比较详情（含不可变 input_snapshot）
+POST /api/data_analysis/{aid}/actions             通用动作「提交区域比较」「暂缓三区比较」
+POST /api/weekly/bootstrap-demo                   幂等载入北18/南12/东8+9勘误演练场景
+```
+
+业务不变量（由 `app/services/recompute.py` 与 `census_correction.py` 强制）：
+
+- 待核准的 9 只更正不生效：东区当期仍用原确认 8 只 → 北18+南12+东8 = **38**；
+- 9 只更正已核准且对本周有效后，新比较采用更正读数 → **39**，并记录真正核准时间；
+- 已正式发出的 38 比较与此前仅北南两区的 30 比较均保存原输入，后续补报/核准不会改写；
+- 覆盖范围由实际批次推导：只有北、南批次的结果只能自称两区 30，不能自称覆盖三区；
+- 同一普查批次在一个复算/比较中只计一次（按普查单 id 去重）。
+
+前端入口：左侧导航「周度复算包」(`/weekly`) 为全局回交结果与比较总览；
+「数据分析」每行有「详情/复算见证」打开原分析详情抽屉（`/data_analysis?focus=<id>&package=<pid>`
+可从回交结果直达并定位复算包）；「种群普查」每行有「更正与版本」抽屉，
+页头有「登记周度区域批次」。

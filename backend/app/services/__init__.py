@@ -8,6 +8,8 @@ from app.services.location_record import LocationRecordService
 from app.services.behavior_observe import BehaviorObserveService
 from app.services.habitat_survey import HabitatSurveyService
 from app.services.population_census import PopulationCensusService
+from app.services.census_correction import CensusCorrectionService
+from app.services.recompute import WeeklyPackageService, RegionalComparisonService
 from app.services.migration_track import MigrationTrackService
 from app.services.rescue_record import RescueRecordService
 from app.services.genetic_sample import GeneticSampleService
@@ -28,6 +30,9 @@ SERVICES: dict[str, BaseModuleService] = {
     "behavior_observe": BehaviorObserveService(),
     "habitat_survey": HabitatSurveyService(),
     "population_census": PopulationCensusService(),
+    "census_correction": CensusCorrectionService(),
+    "weekly_package": WeeklyPackageService(),
+    "regional_comparison": RegionalComparisonService(),
     "migration_track": MigrationTrackService(),
     "rescue_record": RescueRecordService(),
     "genetic_sample": GeneticSampleService(),
